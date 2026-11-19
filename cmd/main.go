@@ -18,6 +18,7 @@ func main() {
 	var mux http.ServeMux
 	c := canvasHandler{Canvas: canvas.New(2, 2)}
 
+	mux.Handle("GET /", http.FileServer(http.Dir("./external")))
 	mux.HandleFunc("GET /canvas/{uuid}/", c.Get)
 	mux.HandleFunc("GET /canvas/watch/", c.Watch)
 	mux.HandleFunc("POST /canvas/{parent}/", c.Post)
