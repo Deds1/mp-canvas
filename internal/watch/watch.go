@@ -1,35 +1,119 @@
 package watch
 
-// Value is an abstraction over a shared variable of type T.
-//
-// The value changes once a send on any sink occurs, which in turn will cause
-// a send to all sources.
-//
-// Note that the function names are from the client's point of view, not from
-// the value's, so sink is a source for the value and and source is a sink.
-type Value[T any] struct{}
-
-// New creates a new value and starts the deamon resposible for handling the
-// internals.
-func New[T any]() *Value[T] {
-	return nil
+type Value[T any] struct {
+	updates chan T
+	add     chan chan T
+	remove  chan chan T
+	stop    chan struct{}
+	done    chan struct{}
 }
 
-// Sink creates a new sink channel. Callers may freely pass this channel
-// around and make send operations.
-//
-// Call [close] on the sink channel to signal that no more values will be sent
-// through it.
-func (c *Value[T]) Sink() (sink chan<- T)
+func New[T any]() *Value[T] {
+	v := &Value[T]{
+		updates: make(chan T),
+		add:     make(chan chan T),
+		remove:  make(chan chan T),
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
 
-// Source create a new source channel. Callers may freely pass this channel
-// around, however, changes are reflected only once per channel, so each
-// concurrent caller should have their own source.
-//
-// Call the returned close to signal that the channel will no longer be
-// listened on.
-func (c *Value[T]) Source() (source <-chan T, close func())
+	go func() {
+		sources := make(map[chan T]bool)
 
-// Close terminates the value deamon, stops listening to sinks and closes all
-// sources.
-func (c *Value[T]) Close()
+		var current T
+		var initialized bool
+
+		defer close(v.done)
+
+		for {
+			select {
+			case value := <-v.updates:
+				current = value
+				initialized = true
+
+				for source := range sources {
+					select {
+					case <-source:
+					default:
+					}
+
+					source <- current
+				}
+
+			case source := <-v.add:
+				sources[source] = true
+
+				if initialized {
+					source <- current
+				}
+
+			case source := <-v.remove:
+				if sources[source] {
+					delete(sources, source)
+					close(source)
+				}
+
+			case <-v.stop:
+				for source := range sources {
+					close(source)
+				}
+
+				return
+			}
+		}
+	}()
+
+	return v
+}
+
+func (v *Value[T]) Sink() chan<- T {
+	sink := make(chan T)
+
+	go func() {
+		for {
+			select {
+			case value, ok := <-sink:
+				if !ok {
+					return
+				}
+
+				select {
+				case v.updates <- value:
+				case <-v.done:
+					return
+				}
+
+			case <-v.done:
+				return
+			}
+		}
+	}()
+
+	return sink
+}
+
+func (v *Value[T]) Source() (<-chan T, func()) {
+	source := make(chan T, 1)
+
+	select {
+	case v.add <- source:
+	case <-v.done:
+		close(source)
+	}
+
+	return source, func() {
+		select {
+		case v.remove <- source:
+		case <-v.done:
+		}
+	}
+}
+
+func (v *Value[T]) Close() {
+	select {
+	case v.stop <- struct{}{}:
+	case <-v.done:
+	}
+
+	<-v.done
+}

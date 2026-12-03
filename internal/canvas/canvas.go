@@ -82,10 +82,9 @@ func (c *Canvas) Paint(parentId uuid.UUID, image image.Image) (uuid.UUID, error)
 			s := parent[i]
 			t := color.RGBAModel.Convert(image.At(x, y)).(color.RGBA)
 
-			r, g, b, a := overlayDiff(s, pixel{R: t.R, G: t.G, B: t.B})
-			current[i].R = (255-a)*current[i].R + r
-			current[i].G = (255-a)*current[i].G + g
-			current[i].B = (255-a)*current[i].B + b
+			if s.R != t.R || s.G != t.G || s.B != t.B {
+				current[i] = pixel{R: t.R, G: t.G, B: t.B}
+			}
 			i++
 		}
 	}

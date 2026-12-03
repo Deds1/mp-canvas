@@ -7,30 +7,46 @@ import (
 	"image/color"
 	"io"
 	"net/http"
-	"time"
+	"sync"
 	"uuid"
 
 	"github.com/alan-b-lima/mp-canvas/internal/canvas"
+	"github.com/alan-b-lima/mp-canvas/internal/watch"
 	"github.com/alan-b-lima/mp-canvas/pkg/sse"
 )
 
 func main() {
 	var mux http.ServeMux
-	c := canvasHandler{Canvas: canvas.New(2, 2)}
+
+	watcher := watch.New[uuid.UUID]()
+	defer watcher.Close()
+
+	c := canvasHandler{
+		Canvas:  canvas.New(32, 32),
+		Watcher: watcher,
+		Updates: watcher.Sink(),
+	}
+
+	defer close(c.Updates)
+
+	c.Updates <- c.Canvas.Current()
 
 	mux.Handle("GET /", http.FileServer(http.Dir("./external")))
+
 	mux.HandleFunc("GET /canvas/{uuid}/", c.Get)
 	mux.HandleFunc("GET /canvas/watch/", c.Watch)
 	mux.HandleFunc("POST /canvas/{parent}/", c.Post)
 
-	if err := http.ListenAndServe(":8080", &mux); err != nil {
-		fmt.Println(err)
-		return
-	}
+	fmt.Println("Servidor: http://localhost:8080")
+
+	http.ListenAndServe(":8080", &mux)
 }
 
 type canvasHandler struct {
-	Canvas *canvas.Canvas
+	Canvas  *canvas.Canvas
+	Watcher *watch.Value[uuid.UUID]
+	Updates chan<- uuid.UUID
+	mu      sync.Mutex
 }
 
 func (c *canvasHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -64,19 +80,26 @@ func (c *canvasHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *canvasHandler) Watch(w http.ResponseWriter, r *http.Request) {
-	// Isso é código de exemplo, você deve modificada-lo.
 
-	sse, err := sse.NewSink(w, r)
+	stream, err := sse.NewSink(w, r)
+
 	if err != nil {
-		http.Error(w, "500 internal server error", http.StatusInternalServerError)
+		http.Error(w, "Erro no SSE", 500)
 		return
 	}
 
+	source, cancel := c.Watcher.Source()
+	defer cancel()
+
 	for {
 		select {
-		case <-time.After(time.Second):
-			fmt.Fprintf(sse, "Hello, World at %s", time.Now().Format(time.DateTime))
-			sse.Dispatch()
+		case id, ok := <-source:
+			if !ok {
+				return
+			}
+
+			fmt.Fprint(stream, id.String())
+			stream.Dispatch()
 
 		case <-r.Context().Done():
 			return
@@ -93,7 +116,7 @@ func (c *canvasHandler) Post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Header.Get("Content-Type") != "application/octec-stream" {
+	if r.Header.Get("Content-Type") != "application/octet-stream" {
 		http.Error(w, "415 unsupported media type", http.StatusUnsupportedMediaType)
 		return
 	}

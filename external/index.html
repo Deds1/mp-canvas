@@ -8,7 +8,27 @@
 </head>
 
 <body>
-    <!-- Everything goes here, you will probably have a canvas -->
+    
+        <h1>Canvas Multiplayer</h1>
+
+    <p id="status">Conectando...</p>
+
+    <div class="controls">
+        <label for="color">Cor:</label>
+        <input type="color" id="color">
+        <button id="eraser">Borracha</button>
+    </div>
+
+   <canvas id="canvas" style="
+    width: 512px;
+    height: 512px;
+    border: 2px solid black;
+    image-rendering: pixelated;
+    cursor: crosshair;
+        "></canvas>
+
+    <script src="script.js"></script>
+
 </body>
 
 </html>
